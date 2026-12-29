@@ -1,4 +1,4 @@
-# Clinic Booking System — Implementation Engineer Assessment
+# Clinic Booking System
 
 A robust, production-ready REST API for a multi-doctor clinic booking system built using **Django REST Framework (DRF)**, **PostgreSQL**, and **Docker/Render**. Designed for concurrency safety, dynamic slot allocation, and auditability.
 
