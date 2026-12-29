@@ -291,19 +291,213 @@ sequenceDiagram
 | **Timezone Logic** | **UTC Storage + `Africa/Nairobi` checks** | System Local Time | Prevents server migration or container timezone drift from miscalculating booking boundaries. |
 
 ---
-
 # Section 2: API Specification & Implementation
 
 ### API Contract Reference
 
 | Method | Endpoint | Description | Expected Status Codes |
 | :--- | :--- | :--- | :--- |
-| **GET** | `/` | API discovery root with live links | `200 OK` |
+| **GET** | `/` | API discovery root with live links & schema samples | `200 OK` |
+| **GET** | `/appointments/` | Interactive documentation & sample payload | `200 OK` |
 | **POST** | `/appointments/` | Book a consultation slot | `201 Created`, `400 Bad Request`, `404 Not Found`, `409 Conflict`, `422 Unprocessable` |
 | **GET** | `/doctors/{id}/availability/?date=YYYY-MM-DD` | Fetch all available 30-min slots | `200 OK`, `404 Not Found`, `422 Unprocessable` |
 | **PATCH** | `/appointments/{id}/cancel/` | Cancel an active appointment | `200 OK`, `404 Not Found`, `409 Conflict` (if already cancelled) |
 | **PATCH** | `/appointments/{id}/reschedule/` | Atomic swap to new slot | `200 OK`, `404 Not Found`, `409 Conflict`, `422 Unprocessable` |
 | **GET** | `/patients/{id}/appointments/` *(Bonus)* | Upcoming appointments sorted chronologically | `200 OK`, `404 Not Found` |
+
+---
+
+## Sample Payloads & API Testing Guide
+
+Evaluators can test endpoints directly using the **Django REST Framework browsable UI** at the deployed URLs or via **cURL** / Postman:
+
+- **Base URL:** `https://clinic-booking-v0fd.onrender.com`
+
+---
+
+### 1. Check Doctor Availability (GET)
+Returns all open 30-minute consultation slots for a doctor on a specific date (automatically excluding past slots, slots within the 1-hour advance buffer, and active bookings).
+
+- **Endpoint:** `GET /doctors/1/availability/?date=2026-12-30`
+- **cURL Command:**
+  ```bash
+  curl -X GET "https://clinic-booking-v0fd.onrender.com/doctors/1/availability/?date=2026-12-30"
+  ```
+- **Sample Response (`200 OK`):**
+  ```json
+  {
+    "doctor_id": 1,
+    "date": "2026-12-30",
+    "available_slots": [
+      "08:00",
+      "08:30",
+      "09:00",
+      "09:30",
+      "10:00",
+      "10:30",
+      "11:00",
+      "11:30",
+      "12:00",
+      "12:30",
+      "13:00",
+      "13:30",
+      "14:00",
+      "14:30",
+      "15:00",
+      "15:30",
+      "16:00",
+      "16:30"
+    ]
+  }
+  ```
+
+---
+
+### 2. Book an Appointment (POST)
+Validates working hours, boundary alignment (:00 or :30), minimum 1-hour lead time, and leverages the PostgreSQL partial unique constraint to prevent double-booking.
+
+- **Endpoint:** `POST /appointments/`
+- **Headers:** `Content-Type: application/json`
+- **Sample Request Payload:**
+  ```json
+  {
+    "doctor_id": 1,
+    "patient_id": 1,
+    "slot_start": "2026-12-30T09:00:00Z"
+  }
+  ```
+- **cURL Command:**
+  ```bash
+  curl -X POST "https://clinic-booking-v0fd.onrender.com/appointments/" \
+    -H "Content-Type: application/json" \
+    -d '{
+      "doctor_id": 1,
+      "patient_id": 1,
+      "slot_start": "2026-12-30T09:00:00Z"
+    }'
+  ```
+- **Success Response (`201 Created`):**
+  ```json
+  {
+    "id": 1,
+    "doctor_id": 1,
+    "doctor_name": "Dr. Achieng Onyango",
+    "patient_id": 1,
+    "patient_name": "Kamau Njoroge",
+    "slot_start": "2026-12-30T09:00:00Z",
+    "status": "booked",
+    "cancel_reason": null,
+    "created_at": "2026-12-29T08:00:00.000000Z",
+    "updated_at": "2026-12-29T08:00:00.000000Z"
+  }
+  ```
+- **Conflict Handling (`409 Conflict`):**
+  Submitting the exact same slot again returns:
+  ```json
+  {
+    "slot_start": [
+      "This slot is already booked."
+    ]
+  }
+  ```
+
+---
+
+### 3. Cancel an Appointment (PATCH)
+Cancels an active appointment with a reason. The slot becomes immediately bookable again by other patients.
+
+- **Endpoint:** `PATCH /appointments/{id}/cancel/`
+- **Headers:** `Content-Type: application/json`
+- **Sample Request Payload:**
+  ```json
+  {
+    "reason": "Patient has an emergency travel conflict"
+  }
+  ```
+- **cURL Command:**
+  ```bash
+  curl -X PATCH "https://clinic-booking-v0fd.onrender.com/appointments/1/cancel/" \
+    -H "Content-Type: application/json" \
+    -d '{"reason": "Patient has an emergency travel conflict"}'
+  ```
+- **Success Response (`200 OK`):**
+  ```json
+  {
+    "id": 1,
+    "doctor_id": 1,
+    "doctor_name": "Dr. Achieng Onyango",
+    "patient_id": 1,
+    "patient_name": "Kamau Njoroge",
+    "slot_start": "2026-12-30T09:00:00Z",
+    "status": "cancelled",
+    "cancel_reason": "Patient has an emergency travel conflict"
+  }
+  ```
+- **Double Cancellation Guard (`409 Conflict`):**
+  Calling cancel again on an already-cancelled appointment returns:
+  ```json
+  {
+    "detail": "Appointment is already cancelled."
+  }
+  ```
+
+---
+
+### 4. Reschedule an Appointment (PATCH)
+Atomically frees the prior appointment slot and reserves the new slot within a single transaction.
+
+- **Endpoint:** `PATCH /appointments/{id}/reschedule/`
+- **Headers:** `Content-Type: application/json`
+- **Sample Request Payload:**
+  ```json
+  {
+    "new_slot_start": "2026-12-30T11:30:00Z"
+  }
+  ```
+- **cURL Command:**
+  ```bash
+  curl -X PATCH "https://clinic-booking-v0fd.onrender.com/appointments/1/reschedule/" \
+    -H "Content-Type: application/json" \
+    -d '{"new_slot_start": "2026-12-30T11:30:00Z"}'
+  ```
+- **Success Response (`200 OK`):**
+  ```json
+  {
+    "id": 1,
+    "doctor_id": 1,
+    "doctor_name": "Dr. Achieng Onyango",
+    "patient_id": 1,
+    "patient_name": "Kamau Njoroge",
+    "slot_start": "2026-12-30T11:30:00Z",
+    "status": "booked",
+    "cancel_reason": null
+  }
+  ```
+
+---
+
+### 5. Get Upcoming Appointments for Patient (Bonus GET)
+Fetches all active (`booked`) appointments for a patient from the current timestamp onwards, sorted in ascending chronological order.
+
+- **Endpoint:** `GET /patients/1/appointments/`
+- **cURL Command:**
+  ```bash
+  curl -X GET "https://clinic-booking-v0fd.onrender.com/patients/1/appointments/"
+  ```
+- **Sample Response (`200 OK`):**
+  ```json
+  [
+    {
+      "id": 1,
+      "doctor_id": 1,
+      "doctor_name": "Dr. Achieng Onyango",
+      "patient_id": 1,
+      "patient_name": "Kamau Njoroge",
+      "slot_start": "2026-12-30T11:30:00Z",
+      "status": "booked"
+    }
+  ]
+  ```
 
 ---
 
