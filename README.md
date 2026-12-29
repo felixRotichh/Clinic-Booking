@@ -465,9 +465,9 @@ Atomically frees the prior appointment slot and reserves the new slot within a s
   {
     "id": 1,
     "doctor_id": 1,
-    "doctor_name": "Dr. Achieng Onyango",
+    "doctor_name": "Dr. Kibet Onyango",
     "patient_id": 1,
-    "patient_name": "Kamau Njoroge",
+    "patient_name": "Felix Rotich",
     "slot_start": "2026-12-30T11:30:00Z",
     "status": "booked",
     "cancel_reason": null
