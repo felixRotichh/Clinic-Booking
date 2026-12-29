@@ -4,7 +4,7 @@ from rest_framework import status
 from django.utils.dateparse import parse_date
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
-
+from rest_framework.decorators import api_view
 from .services import BookingService, AvailabilityService
 from .exceptions import UnprocessableEntityError
 from .serializers import (
@@ -84,3 +84,20 @@ class PatientUpcomingAppointmentsView(APIView):
             .order_by("slot_start")
         )
         return Response(AppointmentDetailSerializer(upcoming, many=True).data)
+
+@api_view(["GET"])
+def api_root(request):
+    """
+    API Root landing page for evaluators.
+    """
+    return Response({
+        "status": "online",
+        "service": "Savannah Informatics Clinic Booking API",
+        "quick_links": {
+            "doctor_1_availability": request.build_absolute_uri("/doctors/1/availability/?date=2026-12-29"),
+            "book_appointment_form": request.build_absolute_uri("/appointments/"),
+            "patient_1_upcoming_appointments": request.build_absolute_uri("/patients/1/appointments/"),
+            "admin_portal": request.build_absolute_uri("/admin/"),
+        },
+        "instructions": "Use POST on /appointments/ to book, PATCH on /appointments/{id}/cancel/ to cancel, and PATCH on /appointments/{id}/reschedule/ to reschedule."
+    })

@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    api_root,
     AppointmentCreateView,
     DoctorAvailabilityView,
     AppointmentCancelView,
@@ -8,6 +9,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("", api_root, name="api-root"),  # Solves the 404 on the root domain
     path("appointments/", AppointmentCreateView.as_view(), name="appointment-create"),
     path("doctors/<int:id>/availability/", DoctorAvailabilityView.as_view(), name="doctor-availability"),
     path("appointments/<int:id>/cancel/", AppointmentCancelView.as_view(), name="appointment-cancel"),

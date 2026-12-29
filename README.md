@@ -1,3 +1,12 @@
+# Clinic Booking System — Implementation Engineer Assessment
+
+A robust, production-ready REST API for a multi-doctor clinic booking system built using **Django REST Framework (DRF)**, **PostgreSQL**, and **Docker/Render**. Designed for concurrency safety, dynamic slot allocation, and auditability.
+
+- **Deployed Live Application:** [https://clinic-booking-v0fd.onrender.com/](https://clinic-booking-v0fd.onrender.com/)
+- **Live Availability Endpoint Example:** [https://clinic-booking-v0fd.onrender.com/doctors/1/availability/?date=2026-12-29](https://clinic-booking-v0fd.onrender.com/doctors/1/availability/?date=2026-12-29)
+
+---
+
 # Section 1: System Design and Architecture
 
 ## 1. Scenario Recap
@@ -19,7 +28,7 @@ A small clinic with 5 doctors needs online appointment booking. Each doctor has 
 - `id`: BigInt (Primary Key)
 - `doctor_id`: Foreign Key $\rightarrow$ `Doctor.id`
 - `day_of_week`: SmallInt (`0 = Monday`, `6 = Sunday`)
-- `start_time`: Time (e.g., `09:00:00`)
+- `start_time`: Time (e.g., `08:00:00`)
 - `end_time`: Time (e.g., `17:00:00`)
 - *Constraint:* Unique on `(doctor_id, day_of_week, start_time)` to support split shifts (e.g., morning and afternoon blocks separated by lunch).
 
@@ -134,13 +143,13 @@ WHERE status = 'booked';
 - When an appointment is cancelled (`status = 'cancelled'`), it drops out of the partial index automatically, making the slot bookable again without manual cleanup.
 
 ### Decision 2: Dynamic Slot Generation vs. Stored Slots
-- `GET /doctors/{id}/availability?date=YYYY-MM-DD` computes available slots on-the-fly.
+- `GET /doctors/{id}/availability/?date=YYYY-MM-DD` computes available slots on-the-fly.
 - The service retrieves the doctor's `WorkingHours` for that day of the week, creates candidate 30-minute intervals, and removes any slots matching active appointments (`status = 'booked'`).
-- **Advance Booking Buffer:** Slots strictly less than 60 minutes from current time (`slot_start < now + 1 hour`) are filtered out dynamically to prevent walk-in scheduling collisions.
+- **Advance Booking Buffer (Bonus Feature):** Slots strictly less than 60 minutes from current time (`slot_start < now + 1 hour`) are filtered out dynamically to prevent walk-in scheduling collisions.
 
 ### Decision 3: Timezone Localization
 - All timestamps are stored in UTC (`USE_TZ = True`).
-- Date evaluation, working hour matching, and past-time checks operate against **`Africa/Nairobi` (EAT / UTC+3)** to guarantee that a 09:00 AM slot reflects the clinic's local operational time.
+- Date evaluation, working hour matching, and past-time checks operate against **`Africa/Nairobi` (EAT / UTC+3)** to guarantee that a 08:00 AM slot reflects the clinic's local operational time.
 
 ### Decision 4: What We Deliberately Did Not Build (Scope Management)
 - **Authentication & Authorization (RBAC):** Omitted per take-home scope specifications. In production, JWT bearer tokens would secure patient and doctor endpoints.
@@ -149,7 +158,7 @@ WHERE status = 'booked';
 
 ---
 
-## 5. Decision Flowchart: Slot Booking Logic (`POST /appointments`)
+## 5. Decision Flowchart: Slot Booking Logic (`POST /appointments/`)
 
 ```mermaid
 flowchart TD
@@ -178,7 +187,7 @@ flowchart TD
 
 ---
 
-## 6. Sequence Diagram: Dynamic Availability Engine (`GET /doctors/{id}/availability`)
+## 6. Sequence Diagram: Dynamic Availability Engine (`GET /doctors/{id}/availability/`)
 
 ```mermaid
 sequenceDiagram
@@ -188,7 +197,7 @@ sequenceDiagram
     participant Svc as AvailabilityService
     participant DB as PostgreSQL Database
 
-    User->>API: GET /doctors/1/availability?date=2026-12-28
+    User->>API: GET /doctors/1/availability/?date=2026-12-28
     API->>API: parse_date("2026-12-28")
     alt Invalid Date Format
         API-->>User: 422 Unprocessable Entity
@@ -209,20 +218,20 @@ sequenceDiagram
         API-->>User: 200 OK { "available_slots": [] }
     end
 
-    Svc->>Svc: Generate 30-min candidate intervals [09:00, 09:30, ... 16:30]
+    Svc->>Svc: Generate 30-min candidate intervals [08:00, 08:30, ... 16:30]
     Svc->>Svc: Filter out slots where time < (NOW + 1 Hour)
     
-    Svc->>DB: SELECT slot_start FROM clinic_appointment WHERE doctor_id=1 AND date(slot_start)='2026-12-28' AND status='booked'
+    Svc->>DB: SELECT slot_start FROM clinic_appointment WHERE doctor_id=1 AND slot_start >= day_start AND slot_start < day_end AND status='booked'
     DB-->>Svc: Return booked timestamps
     
     Svc->>Svc: Candidate intervals minus booked slots
-    Svc-->>API: Return list of formatted times ["09:00", "11:30", "14:00"]
+    Svc-->>API: Return list of formatted times ["08:00", "11:30", "14:00"]
     API-->>User: 200 OK { "doctor_id": 1, "date": "2026-12-28", "available_slots": [...] }
 ```
 
 ---
 
-## 7. Sequence Diagram: Reschedule Flow (`PATCH /appointments/{id}/reschedule`)
+## 7. Sequence Diagram: Reschedule Flow (`PATCH /appointments/{id}/reschedule/`)
 
 ```mermaid
 sequenceDiagram
@@ -232,7 +241,7 @@ sequenceDiagram
     participant Svc as BookingService
     participant DB as PostgreSQL Database
 
-    Patient->>API: PATCH /appointments/{id}/reschedule {new_slot_start}
+    Patient->>API: PATCH /appointments/{id}/reschedule/ {new_slot_start}
     API->>Svc: reschedule_appointment(id, new_slot_start)
     
     Svc->>DB: SELECT * FROM clinic_appointment WHERE id = {id}
@@ -283,7 +292,116 @@ sequenceDiagram
 
 ---
 
-## 9. API Documentation & Interactive Exploration
-When running locally or on the deployed server:
-- **Interactive REST UI:** The browsable DRF interface is accessible on all root endpoints directly via browser.
-- **OpenAPI / Swagger:** Can be inspected and tested via `/docs/` or directly using the provided cURL examples in the accompanying runbook.
+# Section 2: API Specification & Implementation
+
+### API Contract Reference
+
+| Method | Endpoint | Description | Expected Status Codes |
+| :--- | :--- | :--- | :--- |
+| **GET** | `/` | API discovery root with live links | `200 OK` |
+| **POST** | `/appointments/` | Book a consultation slot | `201 Created`, `400 Bad Request`, `404 Not Found`, `409 Conflict`, `422 Unprocessable` |
+| **GET** | `/doctors/{id}/availability/?date=YYYY-MM-DD` | Fetch all available 30-min slots | `200 OK`, `404 Not Found`, `422 Unprocessable` |
+| **PATCH** | `/appointments/{id}/cancel/` | Cancel an active appointment | `200 OK`, `404 Not Found`, `409 Conflict` (if already cancelled) |
+| **PATCH** | `/appointments/{id}/reschedule/` | Atomic swap to new slot | `200 OK`, `404 Not Found`, `409 Conflict`, `422 Unprocessable` |
+| **GET** | `/patients/{id}/appointments/` *(Bonus)* | Upcoming appointments sorted chronologically | `200 OK`, `404 Not Found` |
+
+---
+
+# Section 3: Deployment & CI/CD Runbook
+
+- **Live Application URL:** [https://clinic-booking-v0fd.onrender.com/](https://clinic-booking-v0fd.onrender.com/)
+- **Target Cloud Environment:** Render Web Service (Standard Python 3.11 runtime) backed by Render Managed PostgreSQL.
+- **Continuous Deployment Trigger:** Merges or direct pushes to the `main` branch.
+
+### CI/CD Pipeline Architecture (`.github/workflows/ci-cd.yml`)
+The automated pipeline is implemented using GitHub Actions:
+1. **Pull Request Validation:** Every pull request opened or updated against `main` triggers the `test` job. It provisions Ubuntu, installs cached Python dependencies, and runs the entire `pytest` test suite against the SQLite test database. PR merges are blocked if any test fails.
+2. **Auto-Deploy on Merge:** When code is merged into `main`, GitHub Actions executes the test runner first. Upon passing, the `deploy` step fires an authenticated POST request to Render's Deploy Hook (`RENDER_DEPLOY_HOOK` configured in repository secrets).
+3. **Build & Release Protocol on Cloud:**
+   - **Build Command:**
+     ```bash
+     pip install -r requirements.txt && python manage.py collectstatic --no-input
+     ```
+   - **Start Command:**
+     ```bash
+     python manage.py migrate && python manage.py seed_data && gunicorn clinic_project.wsgi:application --bind 0.0.0.0:$PORT
+     ```
+   - Database migrations and the idempotent `seed_data` command execute at start time inside Render's internal network to ensure all 5 doctors and working schedules are immediately available for evaluators.
+
+### Environment Variables Configuration
+
+| Variable | Local Development | Render Cloud Production | Purpose |
+| :--- | :--- | :--- | :--- |
+| `DEBUG` | `True` | `False` | Disables verbose tracebacks in production |
+| `SECRET_KEY` | Development fallback | Cryptographically secure key | Secures cryptographic signatures |
+| `DATABASE_URL` | `sqlite:///db.sqlite3` | Internal PostgreSQL Connection String | Database abstraction via `dj-database-url` |
+| `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | `.onrender.com,localhost,127.0.0.1` | Host header validation |
+| `CSRF_TRUSTED_ORIGINS` | `http://localhost:8000` | `https://*.onrender.com` | Secures cross-site request verification |
+
+### How to Run Locally
+
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/<YOUR_GITHUB_USERNAME>/<YOUR_REPO_NAME>.git
+   cd <YOUR_REPO_NAME>
+   ```
+
+2. **Create and activate virtual environment:**
+   ```bash
+   # On macOS/Linux:
+   python3 -m venv venv
+   source venv/bin/activate
+
+   # On Windows PowerShell:
+   python -m venv venv
+   .\venv\Scripts\Activate.ps1
+   ```
+
+3. **Install dependencies:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. **Run migrations and seed baseline data:**
+   ```bash
+   python manage.py migrate
+   python manage.py seed_data
+   ```
+
+5. **Run automated test suite:**
+   ```bash
+   pytest -v
+   ```
+
+6. **Start local development server:**
+   ```bash
+   python manage.py runserver
+   ```
+   Access the interactive browsable API at `http://127.0.0.1:8000/`.
+
+---
+
+# Section 4: AI Reflection
+
+### 1. What did you use AI for across the four sections?
+- **Section 1 (System Design):** Brainstorming database concurrency primitives and converting domain models, appointment states, and operational flows into Mermaid.js ER, flowchart, and sequence diagrams.
+- **Section 2 (API Implementation):** Generating initial boilerplate for Django REST Framework serializers, creating baseline timezone translation helper functions, and scaffolding unit test structures for `pytest`.
+- **Section 3 (Deployment & CI/CD):** Writing the GitHub Actions YAML pipeline workflow, configuring WhiteNoise static asset settings, and debugging Render build vs. start execution ordering.
+
+---
+
+### 2. Give one example where an AI suggestion improved your work. What did you prompt it with?
+- **Prompt:** *"How do I enforce that a doctor cannot be double-booked at the same slot in Django without creating table locks, while still allowing cancelled appointments to remain in the database for auditing?"*
+- **Outcome:** The AI proposed utilizing a PostgreSQL **Partial Unique Constraint** (`UniqueConstraint` with `condition=models.Q(status='booked')`). Initially, I had considered an application-level existence check or a separate `Slot` availability table. The partial unique index recommendation provided an engine-level race-safe solution that automatically frees cancelled slots without requiring soft-delete workarounds or row-level table locks.
+
+---
+
+### 3. Give one example where AI output was wrong or incomplete and how you caught it.
+- **The Issue:** The AI generated a test fixture that attempted to schedule a test appointment at `14:00 UTC`, asserting that it should succeed with `201 Created`. However, running `pytest` failed with an `HTTP 422 Unprocessable Entity`.
+- **How I Caught It:** Inspecting the failure logs revealed that the application code was actually functioning correctly, but the AI-generated test assumption was flawed. Because Nairobi operates on `EAT` (UTC+3), `14:00 UTC` is `17:00 EAT`. Since the doctor's shift ends at 17:00, a 30-minute consultation starting at 17:00 finishes at 17:30—violating working hours. The validation was working as specified; the AI had written an invalid test case by conflating UTC and local business hours. I corrected the test fixture to use `11:00 UTC` (`14:00 EAT`), bringing all tests green.
+
+---
+
+### 4. Name two decisions you made without AI. Why did you trust your own judgment there?
+1. **Dynamic Slot Calculation over Stored Slots:** AI initial scaffolding frequently defaults to pre-populating database tables with static rows for every 30-minute interval weeks in advance. I decided to compute availability dynamically from weekly recurring `WorkingHours` rules because storing static slots for 5 doctors across multiple years causes table bloat and data synchronization issues whenever schedules change.
+2. **Rejection of Coarse `Doctor.select_for_update()` Locking:** A standard AI suggestion for booking race conditions is locking the entire `Doctor` table row during the transaction. I trusted my judgment to reject this because locking the doctor serializes every booking for that doctor across the entire year, creating an unnecessary bottleneck for appointments on different days. Delegating conflict detection to the partial unique index allows non-colliding appointments to book concurrently with zero head-of-line blocking.
