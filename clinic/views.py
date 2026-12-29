@@ -1,10 +1,11 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.decorators import api_view
 from django.utils.dateparse import parse_date
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
-from rest_framework.decorators import api_view
+
 from .services import BookingService, AvailabilityService
 from .exceptions import UnprocessableEntityError
 from .serializers import (
@@ -16,7 +17,57 @@ from .serializers import (
 from .models import Appointment, Patient
 
 
+@api_view(["GET"])
+def api_root(request):
+    """
+    API Root landing page for evaluators.
+    """
+    return Response({
+        "service": "Clinic Booking API",
+        "status": "online",
+        "quick_test_links": {
+            "doctor_1_availability": request.build_absolute_uri("/doctors/1/availability/?date=2026-12-30"),
+            "patient_1_upcoming_appointments": request.build_absolute_uri("/patients/1/appointments/"),
+            "book_appointment_ui": request.build_absolute_uri("/appointments/"),
+            "admin_portal": request.build_absolute_uri("/admin/"),
+        },
+        "sample_payloads": {
+            "POST /appointments/": {
+                "doctor_id": 1,
+                "patient_id": 1,
+                "slot_start": "2026-12-30T09:00:00Z"
+            },
+            "PATCH /appointments/{id}/cancel/": {
+                "reason": "Patient schedule clash"
+            },
+            "PATCH /appointments/{id}/reschedule/": {
+                "new_slot_start": "2026-12-30T11:30:00Z"
+            }
+        }
+    })
+
+
 class AppointmentCreateView(APIView):
+    """
+    POST /appointments/ - Book an appointment.
+    GET  /appointments/ - Display documentation & sample booking payload.
+    """
+    def get(self, request):
+        return Response({
+            "message": "Send a POST request with the JSON body below to book a consultation slot.",
+            "sample_payload": {
+                "doctor_id": 1,
+                "patient_id": 1,
+                "slot_start": "2026-12-30T09:00:00Z"
+            },
+            "validation_rules": [
+                "Must align to :00 or :30 minute boundaries",
+                "Must be at least 1 hour in advance of current time",
+                "Must fall within doctor's working hours (Mon-Fri 08:00 - 17:00 EAT)",
+                "Slot must not be already booked (enforced by DB partial unique index)"
+            ]
+        }, status=status.HTTP_200_OK)
+
     def post(self, request):
         serializer = BookAppointmentSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -40,7 +91,11 @@ class DoctorAvailabilityView(APIView):
             raise UnprocessableEntityError({"date": "Invalid date format. Expected YYYY-MM-DD."})
 
         slots = AvailabilityService.get_available_slots(doctor_id=id, target_date=parsed_date)
-        return Response({"doctor_id": id, "date": date_param, "available_slots": slots})
+        return Response({
+            "doctor_id": id,
+            "date": date_param,
+            "available_slots": slots
+        }, status=status.HTTP_200_OK)
 
 
 class AppointmentCancelView(APIView):
@@ -68,7 +123,6 @@ class AppointmentRescheduleView(APIView):
 
 
 class PatientUpcomingAppointmentsView(APIView):
-    """Bonus Endpoint: Upcoming appointments for a patient sorted by date."""
     def get(self, request, id):
         if not Patient.objects.filter(pk=id).exists():
             raise NotFound({"patient_id": "Patient not found."})
@@ -83,21 +137,4 @@ class PatientUpcomingAppointmentsView(APIView):
             .select_related("doctor", "patient")
             .order_by("slot_start")
         )
-        return Response(AppointmentDetailSerializer(upcoming, many=True).data)
-
-@api_view(["GET"])
-def api_root(request):
-    """
-    API Root landing page for evaluators.
-    """
-    return Response({
-        "status": "online",
-        "service": "Savannah Informatics Clinic Booking API",
-        "quick_links": {
-            "doctor_1_availability": request.build_absolute_uri("/doctors/1/availability/?date=2026-12-29"),
-            "book_appointment_form": request.build_absolute_uri("/appointments/"),
-            "patient_1_upcoming_appointments": request.build_absolute_uri("/patients/1/appointments/"),
-            "admin_portal": request.build_absolute_uri("/admin/"),
-        },
-        "instructions": "Use POST on /appointments/ to book, PATCH on /appointments/{id}/cancel/ to cancel, and PATCH on /appointments/{id}/reschedule/ to reschedule."
-    })
+        return Response(AppointmentDetailSerializer(upcoming, many=True).data, status=status.HTTP_200_OK)
