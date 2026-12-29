@@ -381,9 +381,9 @@ Validates working hours, boundary alignment (:00 or :30), minimum 1-hour lead ti
   {
     "id": 1,
     "doctor_id": 1,
-    "doctor_name": "Dr. Achieng Onyango",
+    "doctor_name": "Dr. John Onyango",
     "patient_id": 1,
-    "patient_name": "Kamau Njoroge",
+    "patient_name": "Felix Rotich",
     "slot_start": "2026-12-30T09:00:00Z",
     "status": "booked",
     "cancel_reason": null,
@@ -425,9 +425,9 @@ Cancels an active appointment with a reason. The slot becomes immediately bookab
   {
     "id": 1,
     "doctor_id": 1,
-    "doctor_name": "Dr. Achieng Onyango",
+    "doctor_name": "Dr. John Onyango",
     "patient_id": 1,
-    "patient_name": "Kamau Njoroge",
+    "patient_name": "Felix Rotich",
     "slot_start": "2026-12-30T09:00:00Z",
     "status": "cancelled",
     "cancel_reason": "Patient has an emergency travel conflict"
@@ -465,7 +465,7 @@ Atomically frees the prior appointment slot and reserves the new slot within a s
   {
     "id": 1,
     "doctor_id": 1,
-    "doctor_name": "Dr. Kibet Onyango",
+    "doctor_name": "Dr. John Onyango",
     "patient_id": 1,
     "patient_name": "Felix Rotich",
     "slot_start": "2026-12-30T11:30:00Z",
@@ -490,9 +490,9 @@ Fetches all active (`booked`) appointments for a patient from the current timest
     {
       "id": 1,
       "doctor_id": 1,
-      "doctor_name": "Dr. Achieng Onyango",
+      "doctor_name": "Dr. John Onyango",
       "patient_id": 1,
-      "patient_name": "Kamau Njoroge",
+      "patient_name": "Felix Rotich",
       "slot_start": "2026-12-30T11:30:00Z",
       "status": "booked"
     }
